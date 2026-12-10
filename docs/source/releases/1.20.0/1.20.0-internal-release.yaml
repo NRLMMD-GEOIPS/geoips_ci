@@ -1,0 +1,12 @@
+Release Process:
+- title: Add 1.20.0 release note
+  description: |
+    Currently tagged internal version 1.19.1.
+  files:
+    added:
+    - docs/source/releases/1.20.0/1.20.0-internal-release.yaml
+  related-issue:
+    internal: geoips_ci#1107 - 1.20.0 updates*
+  date:
+    start: 2026-09-18
+    finish: 2026-09-18

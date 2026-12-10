@@ -1,0 +1,16 @@
+testing:
+- title: 'Add long_running tests to pytest.ini'
+  description: 'Allow marking tests as long running for intermittent testing'
+  files:
+    deleted:
+    - ''
+    moved:
+    - ''
+    added:
+    - ''
+    modified:
+    - 'pytest.ini'
+    - 'sync/pytest.ini'
+  date:
+    start: 2026-08-27
+    finish: 2026-08-27
