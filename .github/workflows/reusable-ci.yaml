@@ -951,7 +951,7 @@ jobs:
             "${ancil_mount[@]}" \
             -v "$(pwd)":/workspace -w /workspace \
             -e GEOIPS_TESTDATA_DIR=/geoips_testdata \
-            -e CI_DEBUG_FAST -e PACKAGE_NAME -e CURR_REPO -e XDIST_ARGS \
+            -e CI -e CI_DEBUG_FAST -e PACKAGE_NAME -e CURR_REPO -e XDIST_ARGS \
             "$IMAGE_TAG" \
             bash -c '
               git config --global --add safe.directory /workspace
@@ -1028,6 +1028,7 @@ jobs:
             "${ancil_mount[@]}" \
             -v "$(pwd)":/workspace \
             -e GEOIPS_TESTDATA_DIR=/geoips_testdata \
+            -e CI \
             -e CI_DEBUG_FAST \
             -e CI_LINT \
             -e CONTINUE_PLUGINS_UNIT_ERROR \
