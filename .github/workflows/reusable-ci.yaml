@@ -884,12 +884,14 @@ jobs:
             -e GEOIPS_TESTDATA_DIR=/geoips_testdata \
             "$IMAGE_TAG" \
             bash -c "
-              cd /packages/geoips/tests/ansible
+              cd /packages/geoips/tests/ansible || exit 1
               ansible-playbook playbooks/test_data.yml \
                 --tags ${TAGS} \
                 -e geoips_testdata_dir=/geoips_testdata \
                 -v
+              rc=\$?
               chown -R ${RUNNER_UID}:${RUNNER_GID} /geoips_testdata
+              exit \$rc
             "
 
       - name: Check test data
