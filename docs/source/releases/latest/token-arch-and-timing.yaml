@@ -1,0 +1,27 @@
+continuous integration:
+- title: 'Runner, token architecture and full test policy inputs; integration timing'
+  description: |
+    For the GeoIPS step token tests (NRLMMD-GEOIPS/geoips#1553), reusable-ci has
+    three new inputs. All default to the previous behavior.
+
+    * ``runner``: the CI job's runner label (default ``self-hosted``), so a caller
+      can test on, e.g., a self-hosted arm runner. Artifacts of a job on any other
+      runner get ``-<runner>`` appended to their names, so two callers in one run
+      do not collide.
+    * ``arch_set``: the golden token architecture set (``arm`` or ``x86_64``) the
+      runner must have. The smoke test fails on any other set.
+    * ``full_test_policy``: passed to the full integration suite as
+      ``--full-test-policy``, e.g. ``always`` for nightly runs that run every
+      output check.
+
+    The integration suites now write JUnit reports (uploaded with the integration
+    reports) and print their 20 slowest tests. A new step adds each suite's test
+    count, failures and wall time, and the 10 slowest tests, to the job summary.
+  files:
+    added:
+    - 'docs/source/releases/latest/token-arch-and-timing.yaml'
+    modified:
+    - '.github/workflows/reusable-ci.yaml'
+  date:
+    start: '2026-12-14'
+    finish: '2026-12-14'
