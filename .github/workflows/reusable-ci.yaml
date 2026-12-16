@@ -53,6 +53,40 @@ on:
         required: false
         type: string
         default: "fork-approval"
+      runner:
+        description: >
+          Runner label of the CI job, e.g. ARM64 to test on a self-hosted arm runner.
+          Artifacts of a job on any other runner than self-hosted get "-<runner>"
+          appended to their names, so two callers in one run do not collide.
+        required: false
+        type: string
+        default: "self-hosted"
+      arch_set:
+        description: >
+          Golden token architecture set (arm or x86_64) the runner must have: the
+          smoke test fails on any other. Empty skips the check. Needs a GeoIPS with
+          geoips.utils.types.architecture.
+        required: false
+        type: string
+        default: ""
+      full_test_policy:
+        description: >
+          Passed to the full integration suite as --full-test-policy, e.g. "always"
+          for nightly runs that run every output check even when step tokens match
+          their goldens. Empty keeps each workflow's own policy. Needs a GeoIPS whose
+          tests define that pytest option.
+        required: false
+        type: string
+        default: ""
+      token_determinism_runs:
+        description: >
+          After the integration suites, run the step token tests (-m token) this many
+          more times, each writing its manifests to its own directory with fresh
+          outputs, and fail if any run's manifests differ from the first's. 0 skips
+          it; nightly runs use 5. Needs a GeoIPS with golden step token manifests.
+        required: false
+        type: number
+        default: 0
     secrets:
       token:
         required: false
@@ -161,7 +195,7 @@ jobs:
   ci:
     needs: [fork-gate]
     if: ${{ needs.fork-gate.outputs.allowed == 'true' }}
-    runs-on:  self-hosted  #${{ vars.RUNNER }}
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -173,6 +207,7 @@ jobs:
       # Every container this job starts carries geoips-ci=true (for the prune
       # script) and this run's label (to remove this run's orphans on cancel).
       CI_RUN_LABEL: geoips-ci.run=${{ github.run_id }}-${{ github.run_attempt }}
+      ARTIFACT_SUFFIX: ${{ inputs.runner != 'self-hosted' && format('-{0}', inputs.runner) || '' }}
       CURR_REPO: ${{ github.event.repository.name }}
       IS_PLUGIN: ${{ github.event.repository.name != 'geoips' }}
       CI_DEBUG_FAST: false
@@ -691,8 +726,19 @@ jobs:
 
       - name: Smoke test
         id: smoke
+        env:
+          ARCH_SET: ${{ inputs.arch_set }}
         run: |
           docker run --rm --label geoips-ci=true --label "$CI_RUN_LABEL" "$IMAGE_TAG" python3 -c "import geoips; print(geoips.__version__)"
+          if [ -n "$ARCH_SET" ]; then
+            # Golden step tokens are per architecture set: test the set this job is for.
+            got=$(docker run --rm --label geoips-ci=true --label "$CI_RUN_LABEL" "$IMAGE_TAG" python3 -c \
+              "from geoips.utils.types.architecture import detect_arch_set; print(detect_arch_set()[0])" | tail -n 1)
+            if [ "$got" != "$ARCH_SET" ]; then
+              echo "::error::This runner's golden token architecture set is '$got', not '$ARCH_SET'"
+              exit 1
+            fi
+          fi
 
       - name: Smoke test plugin
         if: ${{ env.IS_PLUGIN == 'true' }}
@@ -787,7 +833,7 @@ jobs:
         if: ${{ env.IS_PLUGIN == 'true' && inputs.run_core_tests && always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: core-unit-test-report
+          name: core-unit-test-report${{ env.ARTIFACT_SUFFIX }}
           path: test-reports/core-unit-tests.html
           if-no-files-found: warn
           retention-days: 14
@@ -796,7 +842,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-report
+          name: unit-test-report${{ env.ARTIFACT_SUFFIX }}
           path: test-reports/unit-tests.html
           if-no-files-found: warn
           retention-days: 14
@@ -805,7 +851,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-coverage
+          name: unit-test-coverage${{ env.ARTIFACT_SUFFIX }}
           path: test-reports/coverage-unit/
           if-no-files-found: warn
           retention-days: 14
@@ -920,6 +966,8 @@ jobs:
         env:
           CI_DOCKER_USER: ${{ vars.CI_DOCKER_USER }}
           PACKAGE_NAME: ${{ env.PACKAGE_NAME }}
+          FULL_TEST_POLICY: ${{ inputs.full_test_policy }}
+          TOKEN_DETERMINISM_RUNS: ${{ inputs.token_determinism_runs }}
         run: |
           if ! ls tests/integration_tests/test_*.py >/dev/null 2>&1; then
             echo "No integration tests found, skipping"
@@ -953,7 +1001,8 @@ jobs:
             "${ancil_mount[@]}" \
             -v "$(pwd)":/workspace -w /workspace \
             -e GEOIPS_TESTDATA_DIR=/geoips_testdata \
-            -e CI -e CI_DEBUG_FAST -e PACKAGE_NAME -e CURR_REPO -e XDIST_ARGS \
+            -e CI -e CI_DEBUG_FAST -e PACKAGE_NAME -e CURR_REPO -e XDIST_ARGS -e FULL_TEST_POLICY \
+            -e TOKEN_DETERMINISM_RUNS \
             "$IMAGE_TAG" \
             bash -c '
               git config --global --add safe.directory /workspace
@@ -972,6 +1021,8 @@ jobs:
               run_suite integration-base -vv --tb=short $XDIST_ARGS -m "base and integration" \
                 tests/integration_tests/test_*.py \
                 --no-fail-on-missing-data \
+                --durations=20 \
+                --junitxml=/workspace/test-reports/integration-base.xml \
                 --html=/workspace/test-reports/integration-base.html \
                 --self-contained-html \
                 --cov="$PACKAGE_NAME" \
@@ -986,11 +1037,40 @@ jobs:
                   run_suite integration-full -vv --tb=short $XDIST_ARGS -m "full and integration" \
                     tests/integration_tests/test_*.py \
                     --no-fail-on-missing-data \
+                    ${FULL_TEST_POLICY:+--full-test-policy "$FULL_TEST_POLICY"} \
+                    --durations=20 \
+                    --junitxml=/workspace/test-reports/integration-full.xml \
                     --html=/workspace/test-reports/integration-full.html \
                     --self-contained-html \
                     --cov="$PACKAGE_NAME" \
                     --cov-report=html:/workspace/test-reports/coverage-integration-full
                 fi
+              fi
+              # Run-to-run determinism: every run writes its manifests to its own token
+              # dir, with fresh outputs so no formatter reuses an earlier run's file.
+              # CI= lets update mode write; GEOIPS_TOKEN_DIR keeps it off the goldens.
+              runs="${TOKEN_DETERMINISM_RUNS:-0}"
+              if [ "$runs" -gt 0 ] && [ "$CI_DEBUG_FAST" != "true" ]; then
+                echo "::group::token-determinism"
+                result=PASSED
+                det=/output/token-determinism
+                for i in $(seq 1 "$runs"); do
+                  CI= GEOIPS_UPDATE_TOKENS=1 GEOIPS_TOKEN_DIR="$det/$i" \
+                    GEOIPS_OUTDIRS="$det/outdirs" \
+                    pytest -q $XDIST_ARGS -m token tests/integration_tests/test_*.py \
+                    --no-fail-on-missing-data || result=FAILED
+                  rm -rf "$det/outdirs"
+                  if [ "$i" -gt 1 ]; then
+                    diff -r "$det/1" "$det/$i" || result=FAILED
+                  fi
+                done
+                if [ -z "$(ls -A "$det/1" 2>/dev/null)" ]; then
+                  echo "token-determinism: run 1 wrote no manifests"
+                  result=FAILED
+                fi
+                [ "$result" = FAILED ] && rc=1
+                echo "| $CURR_REPO | token-determinism ($runs runs) | $result |" >> /workspace/test-reports/core-summary.md
+                echo "::endgroup::"
               fi
               exit $rc
             '
@@ -1192,13 +1272,46 @@ jobs:
         run: |
           if [ -d test-reports ]; then find test-reports -type l -print -delete; fi
 
+      - name: Integration test timing
+        if: ${{ vars.CI_INTEGRATION != 'false' && always() }}
+        continue-on-error: true
+        # Wall time per suite and the slowest tests, from the JUnit reports.
+        run: |
+          python3 - <<'EOF'
+          import glob, os
+          import xml.etree.ElementTree as ET
+
+          lines, slowest = [], []
+          for path in sorted(glob.glob("test-reports/integration-*.xml")):
+              if os.path.islink(path):
+                  continue
+              root = ET.parse(path).getroot()
+              for suite in [root] if root.tag == "testsuite" else root.iter("testsuite"):
+                  bad = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+                  name = os.path.basename(path)[:-4]
+                  lines.append(
+                      f"| {name} | {suite.get('tests')} | {bad} | {float(suite.get('time', 0)):.0f} |"
+                  )
+                  slowest += [(float(c.get("time", 0)), c.get("name")) for c in suite.iter("testcase")]
+          if lines:
+              slowest = [f"- {t:.1f} s `{n}`" for t, n in sorted(slowest, reverse=True)[:10]]
+              text = "\n".join(
+                  ["## Integration test timing", "", "| Suite | Tests | Failed | Seconds |",
+                   "|---|---|---|---|", *lines, "", "Slowest tests:", "", *slowest, ""]
+              )
+              print(text)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  summary.write(text + "\n")
+          EOF
+
       - name: Upload integration test reports
         if: ${{ vars.CI_INTEGRATION != 'false' && always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: integration-reports
+          name: integration-reports${{ env.ARTIFACT_SUFFIX }}
           path: |
             test-reports/integration-base.html
+            test-reports/integration-*.xml
             test-reports/integration-full.html
             test-reports/*-integration-base.html
             test-reports/*-integration-full.html
